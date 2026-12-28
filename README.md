@@ -89,8 +89,174 @@ make readme    # regenerate the terraform-docs block below
 ```
 
 <!-- BEGIN_TF_DOCS -->
-<!-- terraform-docs regenerates this block via `make readme` / CI. Inputs and
-     outputs are documented in variables.tf and outputs.tf. -->
+
+
+## Usage
+
+### Basic
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# Uses local path during development.
+# Change to Registry source after first release:
+#   source  = "devotica-labs/ecr/aws"
+#   version = "~> 0.1"
+
+module "ecr" {
+  source = "../.."
+
+  # Repository name composes to: dvtca-sandbox-api
+  namespace = "dvtca"
+  stage     = "sandbox"
+  name      = "api"
+
+  # Fintech defaults cover the rest: IMMUTABLE tags, scan-on-push, KMS
+  # encryption (aws/ecr key), force_delete off, and a lifecycle policy that
+  # expires untagged images after 14 days and caps the repo at 100 images.
+
+  tags = {
+    Environment = "sandbox"
+    Project     = "terraform-aws-ecr"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-ecr"
+  }
+}
+```
+
+### Complete
+
+```hcl
+# ---------------------------------------------------------------------------
+# Provider block — CI-friendly skip flags + non-AWS-shaped placeholder creds.
+# ---------------------------------------------------------------------------
+provider "aws" {
+  region                      = "ap-south-1"
+  access_key                  = "not-a-real-aws-key"
+  secret_key                  = "not-a-real-aws-secret"
+  skip_credentials_validation = true
+  skip_metadata_api_check     = true
+  skip_requesting_account_id  = true
+}
+
+# A multi-repository registry for a service that ships several images, with a
+# customer-managed KMS key, tuned image retention, and cross-account access:
+# the workload account's ECS/EKS execution role may pull; the CI/CD role pushes.
+module "ecr" {
+  source = "../.."
+
+  namespace = "dvtca"
+  stage     = "prod"
+  name      = "payments"
+
+  # Registry holds three images (repo names composed from the label are not used
+  # when image_names is set — these become the literal repository names).
+  image_names = [
+    "payments/api",
+    "payments/worker",
+    "payments/migrations",
+  ]
+
+  image_tag_mutability = "IMMUTABLE"
+  scan_on_push         = true
+  force_delete         = false
+
+  # Customer-managed key instead of the AWS-managed aws/ecr key.
+  encryption_type = "KMS"
+  kms_key_arn     = "arn:aws:kms:ap-south-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+
+  # Retention: keep 200 images, expire untagged after 7 days, never expire
+  # anything tagged prod-* or release-* (keep 300 of those).
+  enable_lifecycle_policy    = true
+  max_image_count            = 200
+  untagged_image_expiry_days = 7
+  protected_tags             = ["prod", "release"]
+  protected_tags_keep_count  = 300
+
+  # Cross-account: workload account pulls, CI/CD account pushes.
+  read_principals  = ["arn:aws:iam::444455556666:role/ecs-task-execution"]
+  write_principals = ["arn:aws:iam::111122223333:role/github-actions-ecr-push"]
+
+  tags = {
+    Environment = "prod"
+    Project     = "terraform-aws-ecr"
+    Owner       = "platform@devotica.com"
+    CostCenter  = "PLATFORM-OSS"
+    ManagedBy   = "Terraform"
+    Repo        = "https://github.com/devotica-labs/terraform-aws-ecr"
+  }
+}
+```
+
+## Requirements
+
+| Name | Version |
+|------|---------|
+| <a name="requirement_terraform"></a> [terraform](#requirement\_terraform) | >= 1.7.0, < 2.0.0 |
+| <a name="requirement_aws"></a> [aws](#requirement\_aws) | ~> 6.44 |
+## Providers
+
+| Name | Version |
+|------|---------|
+| <a name="provider_aws"></a> [aws](#provider\_aws) | ~> 6.44 |
+## Resources
+
+| Name | Type |
+|------|------|
+| [aws_ecr_lifecycle_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_lifecycle_policy) | resource |
+| [aws_ecr_repository.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_repository) | resource |
+| [aws_ecr_repository_policy.this](https://registry.terraform.io/providers/hashicorp/aws/latest/docs/resources/ecr_repository_policy) | resource |
+## Inputs
+
+| Name | Description | Type | Default | Required |
+|------|-------------|------|---------|:--------:|
+| <a name="input_additional_policy_statements"></a> [additional\_policy\_statements](#input\_additional\_policy\_statements) | Escape hatch: extra repository-policy statements merged onto the generated read/write statements. | <pre>list(object({<br/>    sid            = string<br/>    effect         = string<br/>    actions        = list(string)<br/>    principal_arns = list(string)<br/>  }))</pre> | `[]` | no |
+| <a name="input_attributes"></a> [attributes](#input\_attributes) | Additional attributes appended to the id (e.g. ["workers"]). | `list(string)` | `[]` | no |
+| <a name="input_delimiter"></a> [delimiter](#input\_delimiter) | Delimiter joining the id segments. | `string` | `"-"` | no |
+| <a name="input_enable_lifecycle_policy"></a> [enable\_lifecycle\_policy](#input\_enable\_lifecycle\_policy) | Attach a lifecycle policy that expires untagged / surplus images. | `bool` | `true` | no |
+| <a name="input_enabled"></a> [enabled](#input\_enabled) | Set to false to make this module a no-op (create nothing). | `bool` | `true` | no |
+| <a name="input_encryption_type"></a> [encryption\_type](#input\_encryption\_type) | KMS (recommended) or AES256. KMS with kms\_key\_arn=null uses the AWS-managed aws/ecr key; supply kms\_key\_arn for a customer-managed key. | `string` | `"KMS"` | no |
+| <a name="input_environment"></a> [environment](#input\_environment) | Environment segment (e.g. a short region code). | `string` | `null` | no |
+| <a name="input_force_delete"></a> [force\_delete](#input\_force\_delete) | Allow the repository to be deleted even if it still contains images. Fintech default is false — deleting a repo with images should be a deliberate act. | `bool` | `false` | no |
+| <a name="input_id_length_limit"></a> [id\_length\_limit](#input\_id\_length\_limit) | Truncate the composed id to at most this many characters. 0 means no limit. | `number` | `0` | no |
+| <a name="input_image_names"></a> [image\_names](#input\_image\_names) | Repository names to create. Empty (default) creates a single repository named after the composed label id. Provide a list for a multi-repo registry, e.g. ["api", "worker"]. | `list(string)` | `[]` | no |
+| <a name="input_image_tag_mutability"></a> [image\_tag\_mutability](#input\_image\_tag\_mutability) | IMMUTABLE (recommended — a pushed tag can't be overwritten, so a deployed digest stays reproducible) or MUTABLE. | `string` | `"IMMUTABLE"` | no |
+| <a name="input_kms_key_arn"></a> [kms\_key\_arn](#input\_kms\_key\_arn) | Customer-managed KMS key ARN used when encryption\_type=KMS. Null uses the AWS-managed aws/ecr key. Ignored for AES256. | `string` | `null` | no |
+| <a name="input_label_order"></a> [label\_order](#input\_label\_order) | Order of the label segments used to build the id. Allowed keys: namespace, environment, stage, name, attributes. | `list(string)` | <pre>[<br/>  "namespace",<br/>  "environment",<br/>  "stage",<br/>  "name",<br/>  "attributes"<br/>]</pre> | no |
+| <a name="input_label_value_case"></a> [label\_value\_case](#input\_label\_value\_case) | Case applied to the composed id: lower, upper, or none. | `string` | `"lower"` | no |
+| <a name="input_max_image_count"></a> [max\_image\_count](#input\_max\_image\_count) | Keep at most this many tagged images per repository; older ones beyond the count are expired. Images matching protected\_tags are exempt. | `number` | `100` | no |
+| <a name="input_name"></a> [name](#input\_name) | Solution / base name (e.g. "app"). | `string` | `null` | no |
+| <a name="input_namespace"></a> [namespace](#input\_namespace) | Namespace / org prefix (e.g. "dvtca"). | `string` | `null` | no |
+| <a name="input_protected_tags"></a> [protected\_tags](#input\_protected\_tags) | Tag prefixes shielded from the max\_image\_count rule (kept up to protected\_tags\_keep\_count), e.g. ["prod", "release"]. | `list(string)` | `[]` | no |
+| <a name="input_protected_tags_keep_count"></a> [protected\_tags\_keep\_count](#input\_protected\_tags\_keep\_count) | How many images to keep per protected tag prefix. | `number` | `100` | no |
+| <a name="input_read_principals"></a> [read\_principals](#input\_read\_principals) | IAM principal ARNs granted pull (read) access via the repository policy — e.g. cross-account ECS/EKS execution roles. | `list(string)` | `[]` | no |
+| <a name="input_regex_replace_chars"></a> [regex\_replace\_chars](#input\_regex\_replace\_chars) | Regex (in /.../ form) of characters stripped from each id segment. | `string` | `"/[^-a-zA-Z0-9]/"` | no |
+| <a name="input_scan_on_push"></a> [scan\_on\_push](#input\_scan\_on\_push) | Run a vulnerability scan automatically when an image is pushed. | `bool` | `true` | no |
+| <a name="input_stage"></a> [stage](#input\_stage) | Stage / account segment (e.g. "prod"). | `string` | `null` | no |
+| <a name="input_tags"></a> [tags](#input\_tags) | Additional tags merged onto every taggable resource. | `map(string)` | `{}` | no |
+| <a name="input_untagged_image_expiry_days"></a> [untagged\_image\_expiry\_days](#input\_untagged\_image\_expiry\_days) | Expire untagged images older than this many days. 0 disables the untagged-image rule. | `number` | `14` | no |
+| <a name="input_write_principals"></a> [write\_principals](#input\_write\_principals) | IAM principal ARNs granted push (write) access via the repository policy — e.g. CI/CD roles. | `list(string)` | `[]` | no |
+## Outputs
+
+| Name | Description |
+|------|-------------|
+| <a name="output_lifecycle_policy_json"></a> [lifecycle\_policy\_json](#output\_lifecycle\_policy\_json) | The JSON lifecycle policy applied to the repositories (null when disabled). |
+| <a name="output_registry_id"></a> [registry\_id](#output\_registry\_id) | The registry ID (AWS account ID) the repositories live in. |
+| <a name="output_repository_arns"></a> [repository\_arns](#output\_repository\_arns) | Map of repository name → repository ARN. |
+| <a name="output_repository_names"></a> [repository\_names](#output\_repository\_names) | List of repository names created. |
+| <a name="output_repository_urls"></a> [repository\_urls](#output\_repository\_urls) | Map of repository name → repository URL (the docker pull/push target). |
 <!-- END_TF_DOCS -->
 
 ## License
